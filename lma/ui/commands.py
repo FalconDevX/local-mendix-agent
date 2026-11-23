@@ -46,6 +46,7 @@ HELP: list[tuple[str, str]] = [
     ("/index [--full]", "index the project and the additional folders (incremental)"),
     ("/search <query>", "hybrid semantic + keyword search"), ("/read <file> [from-to]", "show a file"),
     ("/write <file> [:: text]", "stage a new file content"), ("/edit <file> <instruction>", "let the model edit one file (staged)"),
+    ("/pack <folder> [docx|json] [--flat] [--pretty] [--out name.txt]", "pack .docx/.json files of a folder into one .txt there"),
     ("/diff [file]", "show staged changes"), ("/apply", "write staged changes (snapshot first)"), ("/reject [file]", "discard staged changes"),
     ("/undo [id]", "roll back the last applied change set"), ("/history [show|resume <id>]", "applied change sets and past sessions"),
     ("/mcp [list|add|connect|disconnect|tools|inspect|test|call|prompt|resource] [server]", "MCP servers"),
@@ -569,6 +570,41 @@ class Commands:
         self.ui.code("\n".join(lines[start - 1:end]), Path(parts[0]).suffix.lstrip(".") or "text", start)
         if end < len(lines):
             self.ui.info(f"... {len(lines)} lines total; /read {parts[0]} {end + 1}-{min(len(lines), end + 200)}")
+
+    async def cmd_pack(self, arg: str) -> None:
+        """/pack <folder> [docx|json] [--flat] [--pretty] [--out name.txt]: written right away (the user asked for it)."""
+        from lma.tools.pack import DEFAULT_OUTPUT, pack
+        tokens = shlex.split(arg, posix=False)
+        types, recursive, pretty, output, path_parts = "both", True, False, DEFAULT_OUTPUT, []
+        i = 0
+        while i < len(tokens):
+            t = tokens[i].strip('"')
+            low = t.lower()
+            if low in ("docx", "json", "both", "oba"):
+                types = "both" if low == "oba" else low
+            elif low in ("--flat", "--bez-podfolderow"):
+                recursive = False
+            elif low in ("--pretty", "--ladny-json"):
+                pretty = True
+            elif low in ("--out", "--wyjscie") and i + 1 < len(tokens):
+                output, i = tokens[i + 1].strip('"'), i + 1
+            else:
+                path_parts.append(t)  # an unquoted path with spaces arrives in several tokens
+            i += 1
+        if not path_parts:
+            raise ValueError("usage: /pack <folder> [docx|json] [--flat] [--pretty] [--out name.txt]")
+        folder = Path(" ".join(path_parts)).expanduser()
+        if not folder.is_absolute():
+            folder = (self.s.workspace.root if self.s.workspace else Path.cwd()) / folder
+        res = await asyncio.to_thread(pack, folder, types, recursive, output, pretty)
+        res.output.write_text(res.text, encoding="utf-8")
+        self.ui.ok(f"{len(res.files)} file(s) -> {res.output} ({res.output.stat().st_size // 1024} KB)")
+        for name in [str(p.relative_to(res.folder)) for p in res.files][:25]:
+            self.ui.console.print(f"  {name}", markup=False, style="dim")
+        if len(res.files) > 25:
+            self.ui.info(f"... and {len(res.files) - 25} more")
+        for err in res.errors:
+            self.ui.warn(f"unreadable: {err}")
 
     # ------------------------------------------------------------------ editing
     def _ws(self):  # noqa: ANN202

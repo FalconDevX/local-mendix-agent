@@ -24,6 +24,7 @@ from lma.editing.editor import Change, EditError, validate
 from lma.project.scanner import classify, scan, tree
 from lma.tools import git
 from lma.tools.image import SCREENSHOT_PROMPT, load_bytes, load_image
+from lma.tools.pack import DEFAULT_OUTPUT, docx_text, pack, read_text
 
 Handler = Callable[[dict[str, Any]], Awaitable[str]]
 
@@ -210,6 +211,11 @@ class Toolbox:
           "enumerations...) into readable files in .mendix-model/ (MODEL.md, modules/<Module>.md, json/). Works offline, "
           "without the Studio Pro MCP server. Afterwards read .mendix-model/MODEL.md or grep there.",
           obj({}), "read", self.mendix_export_model, "READING PROJECT", timeout=1200)
+        a("pack_documents", "Pack all Word (.docx) and/or .json files of a folder into ONE .txt saved in that folder "
+          "(default name _SPAKOWANE.txt), each file under a clear header. The tool extracts the text itself; do not read the "
+          "files first. types: docx, json or both. recursive: include subfolders (default true). The output is staged.",
+          obj({"path": S, "types": {"type": "string", "enum": ["docx", "json", "both"]}, "output": S, "recursive": B, "pretty_json": B}, ["path"]),
+          "stage", self.pack_documents, "EDITING")
         a("delete_file", "Stage deletion of a file.", obj({"path": S}, ["path"]), "stage", self.delete_file, "EDITING")
         a("rename_file", "Stage moving/renaming a file.", obj({"source": S, "destination": S}, ["source", "destination"]), "stage", self.rename_file, "EDITING")
         a("create_dir", "Create a directory inside the project.", obj({"path": S}, ["path"]), "write", self.create_dir, "EDITING")
@@ -406,13 +412,17 @@ class Toolbox:
             if not any(fnmatch.fnmatch(rel_base, p) or (p.startswith("**/") and fnmatch.fnmatch(rel_base, p[3:]))
                        or ("/" not in p and fnmatch.fnmatch(f.path.name, p)) for p in pats):
                 continue
-            if not f.is_text and f.kind != "text":
+            if f.path.suffix.lower() == ".docx":
+                try:
+                    text = docx_text(f.path)
+                except Exception as exc:  # noqa: BLE001 - a broken document is skipped, not fatal
+                    skipped.append(f"{rel_base} (unreadable docx: {exc})")
+                    continue
+            elif not f.is_text and f.kind != "text":
                 skipped.append(f"{rel_base} (binary)")
                 continue
-            try:
-                text = f.path.read_text(encoding="utf-8")
-            except UnicodeDecodeError:
-                text = f.path.read_text(encoding="cp1250", errors="replace")
+            else:
+                text = read_text(f.path)
             total += len(text)
             if total > self.CONCAT_LIMIT:
                 raise ToolFailure(f"the result would exceed {self.CONCAT_LIMIT // 1_000_000} MB; use narrower patterns")
@@ -435,6 +445,16 @@ class Toolbox:
             raise ToolFailure(f"{args.get('path')} is not a directory")
         text = tree(target, self.s.settings.index.ignore_dirs, max_depth=int(args.get("depth") or 20), max_entries=20000)
         return self._staged(ws.stage_write(args["output"], text + "\n")) + f"\n{text.count(chr(10)) + 1} lines"
+
+    async def pack_documents(self, args: dict[str, Any]) -> str:
+        ws = self._ws()
+        try:
+            folder = ws.resolve(args["path"])
+        except EditError as exc:
+            raise ToolFailure(f"{exc}. The user can add the folder with /add-dir <folder>, or pack it directly with /pack <folder>.") from exc
+        res = await asyncio.to_thread(pack, folder, args.get("types") or "both", args.get("recursive", True) is not False,
+                                      args.get("output") or DEFAULT_OUTPUT, bool(args.get("pretty_json")))
+        return self._staged(ws.stage_write(res.output, res.text)) + "\n" + res.summary()
 
     async def mendix_export_model(self, args: dict[str, Any]) -> str:
         from lma.project.mendix_model import export_model

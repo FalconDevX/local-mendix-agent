@@ -167,3 +167,35 @@ async def test_concat_files_and_save_tree(toolbox):
     short = st.workspace.diff(max_lines=40)
     assert "more diff lines; /diff all_code.txt" in short
     assert len(st.workspace.diff("all_code.txt").splitlines()) > 40
+
+
+def make_docx(path: Path, paragraphs: list[str], table: list[list[str]] | None = None) -> None:
+    import zipfile
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    p = "".join(f"<w:p><w:r><w:t>{t}</w:t></w:r></w:p>" for t in paragraphs)
+    tbl = ""
+    if table:
+        rows = "".join("<w:tr>" + "".join(f"<w:tc><w:p><w:r><w:t>{c}</w:t></w:r></w:p></w:tc>" for c in r) + "</w:tr>" for r in table)
+        tbl = f"<w:tbl>{rows}</w:tbl>"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("word/document.xml", f"<w:document {ns}><w:body>{p}{tbl}</w:body></w:document>")
+
+
+async def test_pack_documents_tool(toolbox):
+    tb, st = toolbox
+    docs = st.workspace.root / "docs"
+    make_docx(docs / "spec.docx", ["Zażółć gęślą jaźń"], [["A1", "B1"]])
+    (docs / "sub").mkdir()
+    (docs / "sub" / "data.json").write_text('{"a": [1, 2]}', encoding="utf-8")
+    (docs / "~$spec.docx").write_bytes(b"lock")
+    (docs / "broken.docx").write_text("not a zip")
+    msg = await tb.pack_documents({"path": "docs", "pretty_json": True})
+    assert "STAGED" in msg and "3 files packed" in msg and "broken.docx" in msg
+    text = st.workspace.pending["docs/_SPAKOWANE.txt"].new
+    assert "##### PLIK 2/3: spec.docx" in text and "Zażółć gęślą jaźń\nA1 | B1" in text
+    assert '"a": [\n    1,' in text and "~$" not in text and "NIE UDAŁO SIĘ ODCZYTAĆ" in text
+    with pytest.raises(FileNotFoundError, match="subfolders not searched"):
+        await tb.pack_documents({"path": "docs", "types": "json", "recursive": False})
+    out = await tb.execute("pack_documents", {"path": "C:/Windows"})  # outside the project: refused with a hint
+    assert not out.ok and "/add-dir" in out.text

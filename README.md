@@ -163,7 +163,8 @@ message in that mode without switching.
 | Multi-agent | `/team [task]`, `/agents [on\|off \| model <role> <id\|default> \| parallel <n>]` |
 | Project | `/project`, `/open`, `/add-dir`, `/dirs`, `/remove-dir`, `/index [--full]`, `/search`, `/read` |
 | Editing | `/write`, `/edit`, `/diff`, `/apply`, `/reject`, `/undo`, `/history` |
-| Bulk files | the agent combines files with `concat_files` (e.g. all `*.py` into one `.txt`) and saves the folder structure with `save_tree`, both done by the tool, not by the model copying text |
+| Bulk files | the agent combines files with `concat_files` (e.g. all `*.py` into one `.txt`, `.docx` text included), saves the folder structure with `save_tree` and packs Word/JSON documents with `pack_documents`, all done by the tool, not by the model copying text |
+| Documents | `/pack <folder> [docx\|json] [--flat] [--pretty] [--out name.txt]` packs the `.docx`/`.json` files of any folder into `_SPAKOWANE.txt` there; outside the agent: `pack.bat "C:\folder"` |
 | MCP | `/mcp list|add|connect|disconnect|tools|inspect|test|call`, `/mendix ...` |
 | Memory | `/memory [search|project|global|add|forget|clear-session]`, `/context` |
 | Images | `/attach <file>|paste`, `/vision [file|paste] [question]`, `@screenshot.png` in a message |
