@@ -148,7 +148,8 @@ class MemoryStore:
         rows = self.db.execute(f"SELECT id, scope, kind, text, ts FROM memories WHERE {where} ORDER BY ts DESC LIMIT ?", (*args, limit)).fetchall()
         return [Memory(*r) for r in rows]
 
-    async def search(self, query: str, embedder: Embedder | None = None, limit: int = 6) -> list[Memory]:
+    async def search(self, query: str, embedder: Embedder | None = None, limit: int = 6,
+                     query_vec: list[float] | None = None) -> list[Memory]:
         """Hybrid keyword + semantic retrieval over memories visible to the current project."""
         where, args = self._visible()
         scores: dict[int, float] = {}
@@ -163,11 +164,12 @@ class MemoryStore:
                     scores[mid] = scores.get(mid, 0) + 1 / (60 + rank)
             except sqlite3.OperationalError:
                 pass
-        if embedder is not None:
+        if embedder is not None or query_vec is not None:
             rows = self.db.execute(f"SELECT id, emb FROM memories WHERE emb IS NOT NULL AND {where}", args).fetchall()
             if rows:
                 try:
-                    q = np.asarray((await embedder([query], True))[0], dtype=np.float32)
+                    vec = query_vec if query_vec is not None else (await embedder([query], True))[0]  # type: ignore[misc]
+                    q = np.asarray(vec, dtype=np.float32)
                     q /= (np.linalg.norm(q) or 1.0)
                     vecs = [(mid, np.frombuffer(e, dtype=np.float32)) for mid, e in rows]
                     sims = sorted(((float(v @ q), mid) for mid, v in vecs if v.shape == q.shape), reverse=True)[:limit * 3]

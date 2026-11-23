@@ -157,13 +157,17 @@ class AppState:
     def indexed(self) -> bool:
         return any(idx.counts()["files"] for _, idx, _ in self.indexes())
 
-    async def search(self, query: str, limit: int = 8) -> list[Hit]:
-        """Hybrid search over the project and every additional context folder."""
+    async def search(self, query: str, limit: int = 8, query_vec: list[float] | None = None,
+                     semantic: bool = True) -> list[Hit]:
+        """Hybrid search over the project and every additional context folder.
+
+        `query_vec` reuses an embedding computed by the caller; `semantic=False` is keyword-only."""
         hits: list[Hit] = []
+        embedder = self.embedder if semantic and query_vec is None else None
         for _, idx, prefix in self.indexes():
             if not idx.counts()["files"]:
                 continue
-            for h in await idx.search(query, self.embedder, limit):
+            for h in await idx.search(query, embedder, limit, query_vec=query_vec):
                 hits.append(Hit(prefix + h.path, h.start, h.end, h.text, h.score, h.source))
         hits.sort(key=lambda h: -h.score)
         return hits[:limit]

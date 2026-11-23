@@ -262,3 +262,63 @@ def test_sampling_precedence_and_loop_guard():
     assert looped
     g, normal = LoopGuard(), "".join(f"- Entity{i}: attribute_{i} (string)\n" for i in range(300))
     assert not any(g.looping(normal[:n]) for n in range(200, len(normal), 50))
+
+
+async def test_retrieve_does_not_wait_for_cold_embedding_server(tmp_path):
+    """A cold embedding server is started in the background; retrieval answers at once with keyword search."""
+    import asyncio
+    import time
+    from types import SimpleNamespace
+
+    from lma.core import context as ctx
+
+    started = []
+
+    class SlowLLM:
+        def embed_ready(self):
+            return False
+
+        def warm_up_embed(self):
+            started.append(True)
+
+        embed_error = None
+
+        async def embed(self, texts, is_query=False):
+            await asyncio.sleep(60)
+
+    class Mem:
+        project_id = "p"
+
+        async def search(self, query, embedder=None, limit=6, query_vec=None):
+            assert embedder is None and query_vec is None
+            return []
+
+        def previous_context(self, pid, n):
+            return []
+
+    state = SimpleNamespace(
+        llm=SlowLLM(), memory=Mem(), embedder=object(), indexed=lambda: False,
+        settings=SimpleNamespace(agent=SimpleNamespace(retrieval_timeout_s=8.0)), emit=lambda *a: None)
+    t0 = time.monotonic()
+    assert await ctx.retrieve(state, "widzisz projekt templator?", "agent", first_turn=True) == ""
+    assert time.monotonic() - t0 < 1 and started == [True]
+
+
+async def test_retrieve_times_out(tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+
+    from lma.core import context as ctx
+
+    class Mem:
+        project_id = "p"
+
+        async def search(self, *a, **k):
+            await asyncio.sleep(60)
+
+    events = []
+    state = SimpleNamespace(
+        llm=None, memory=Mem(), embedder=None, indexed=lambda: False,
+        settings=SimpleNamespace(agent=SimpleNamespace(retrieval_timeout_s=0.2)), emit=lambda *a: events.append(a))
+    assert await ctx.retrieve(state, "hi", "agent", first_turn=False) == ""
+    assert events and events[0][1][0] == "WARNING"

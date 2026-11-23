@@ -237,7 +237,10 @@ class LLMManager:
         self.servers: dict[str, LlamaServer] = {}
         self.hardware: Hardware = detect(settings.data_path)
         self.last_usage: ChatResult | None = None
-        self._lock = asyncio.Lock()
+        self._lock = asyncio.Lock()  # chat/vision servers (they compete for memory)
+        self._embed_lock = asyncio.Lock()  # the small embedding server must never hold up the chat model
+        self._warmup: asyncio.Task[Any] | None = None
+        self.embed_error: str | None = None  # last start failure; semantic search is skipped until /models fixes it
         atexit.register(self.shutdown)
 
     # ---- model selection ----------------------------------------------
@@ -286,7 +289,7 @@ class LLMManager:
     async def ensure(self, role: Role, model: str | None = None) -> LlamaServer:
         """Running server for `role`. `model` overrides the configured model for this one call
         (sub-agents may use their own model); such servers live in a slot named `role:model`."""
-        async with self._lock:
+        async with (self._embed_lock if role == "embed" else self._lock):
             default = self.model_id(role)
             if model and model not in self.registry.installed:
                 raise LLMError(f"model {model!r} is not installed; run /download {model} (or /agents model <role> default)")
@@ -463,6 +466,26 @@ class LLMManager:
                 data = sorted(resp.json()["data"], key=lambda d: d["index"])
                 out.extend(d["embedding"] for d in data)
         return out
+
+    def embed_ready(self) -> bool:
+        """True when the embedding server is already running (embedding a query is then ~instant)."""
+        srv = self.servers.get("embed")
+        return srv is not None and srv.alive
+
+    def warm_up_embed(self) -> None:
+        """Start the embedding server in the background (idempotent). Retrieval never waits for it."""
+        if self.embed_ready() or self.embed_error or not self.has("embed"):
+            return
+        if self._warmup is not None and not self._warmup.done():
+            return
+
+        async def run() -> None:
+            try:
+                await self.ensure("embed")
+            except Exception as exc:  # noqa: BLE001 - reported by /doctor and /models
+                self.embed_error = str(exc).splitlines()[0][:300]
+
+        self._warmup = asyncio.create_task(run(), name="embed-warmup")
 
     def has(self, role: Role) -> bool:
         return self.model_id(role) is not None and find_server(self.settings) is not None

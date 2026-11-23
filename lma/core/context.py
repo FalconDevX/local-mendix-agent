@@ -1,12 +1,17 @@
 """Prompt construction, retrieval of relevant context and context-window management."""
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import time
 from typing import Any
 
 from lma.core.state import AppState
 from lma.llm.manager import LLMError, estimate_tokens
 from lma.tools import git
+
+log = logging.getLogger("lma.context")
 
 BASE = """You are Local Mendix Agent, an AI software engineer running fully locally on the user's Windows laptop.
 Rules that always apply:
@@ -72,10 +77,50 @@ def build_system(state: AppState, mode: str, retrieved: str, with_plan: bool = T
 
 
 async def retrieve(state: AppState, query: str, mode: str, first_turn: bool) -> str:
-    """Relevant memory + code snippets for this request (never the whole history or repo)."""
-    blocks: list[str] = []
+    """Relevant memory + code snippets for this request (never the whole history or repo).
+
+    Bounded by agent.retrieval_timeout_s: retrieval only adds context, so it must never hold up the turn.
+    """
+    timeout = state.settings.agent.retrieval_timeout_s
+    t0 = time.monotonic()
     try:
-        mems = await state.memory.search(query, state.embedder, limit=4)
+        out = await asyncio.wait_for(_retrieve(state, query, mode, first_turn), timeout)
+    except asyncio.TimeoutError:
+        log.warning("retrieval took longer than %.0fs and was skipped", timeout)
+        state.emit("activity", ("WARNING", f"context retrieval skipped (over {timeout:.0f}s)"))
+        return ""
+    log.debug("retrieval %.2fs", time.monotonic() - t0)
+    return out
+
+
+async def _query_vector(state: AppState, query: str) -> list[float] | None:
+    """Embed the query once, but only if the embedding server is already up.
+
+    A cold start of llama-server takes from seconds to minutes on a laptop CPU, so instead of waiting
+    it is started in the background and this turn uses keyword search only.
+    """
+    if state.embedder is None:
+        return None
+    if state.llm.embed_error:
+        if not getattr(state.llm, "_embed_warned", False):
+            state.llm._embed_warned = True  # type: ignore[attr-defined]
+            state.emit("activity", ("WARNING", "embedding model failed to start, using keyword search only: "
+                                    + state.llm.embed_error))
+        return None
+    if not state.llm.embed_ready():
+        state.llm.warm_up_embed()
+        return None
+    try:
+        return (await asyncio.wait_for(state.llm.embed([query], True), 5))[0]
+    except Exception:  # noqa: BLE001 - keyword retrieval still works
+        return None
+
+
+async def _retrieve(state: AppState, query: str, mode: str, first_turn: bool) -> str:
+    blocks: list[str] = []
+    vec = await _query_vector(state, query)
+    try:
+        mems = await state.memory.search(query, None, limit=4, query_vec=vec)
     except Exception:  # noqa: BLE001
         mems = []
     mems = [m for m in mems if m.kind != "project_summary"]
@@ -88,7 +133,7 @@ async def retrieve(state: AppState, query: str, mode: str, first_turn: bool) -> 
             blocks.append("Earlier sessions on this project:\n" + "\n".join(lines))
     if mode in ("ask", "code", "review", "agent", "plan", "team") and state.indexed():
         try:
-            hits = await state.search(query, limit=3)
+            hits = await state.search(query, limit=3, query_vec=vec, semantic=False)
         except Exception:  # noqa: BLE001
             hits = []
         if hits:

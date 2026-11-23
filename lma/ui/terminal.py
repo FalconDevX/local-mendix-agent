@@ -232,6 +232,7 @@ async def repl(state: AppState) -> None:
         session.completer = SlashCompleter(commands, state)
     banner(state, ui)
     await connect_servers(state, ui, agent)
+    state.llm.warm_up_embed()  # load the embedding model in the background, not on the first question
     await first_run_hints(state, ui)
     prev = state.memory.previous_context(state.memory.project_id, 2)
     if prev:

@@ -224,6 +224,9 @@ class Agent:
             messages = [{"role": "system", "content": self._system(mode, retrieved)}, *history]
             if not self.is_sub:
                 s.context_tokens = ctx.message_tokens(messages)
+            if not self.is_sub and step == 1:
+                # otherwise the spinner keeps saying "retrieving..." while the model loads and reads the prompt
+                s.emit("activity", ("THINKING", f"model is reading the prompt (~{ctx.message_tokens(messages)} tokens)"))
             res = await self._generate(messages, tools, limit)
             if res.prompt_tokens and not self.is_sub:
                 s.context_tokens = res.prompt_tokens + res.completion_tokens

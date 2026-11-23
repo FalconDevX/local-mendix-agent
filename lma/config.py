@@ -55,6 +55,7 @@ class AgentSettings(BaseModel):
     multi_agent: bool = True  # expose the `delegate` tool so the agent can hand work to sub-agents
     parallel_agents: int = 2  # sub-agents running at the same time (they share one local model server)
     subagent_max_steps: int = 12
+    retrieval_timeout_s: float = 8.0  # memory + code retrieval before each turn; past this the turn goes on without it
     role_models: dict[str, str] = Field(default_factory=dict)  # sub-agent role -> model id (default: the chat model)
 
 

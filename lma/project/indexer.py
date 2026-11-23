@@ -290,13 +290,15 @@ class ProjectIndex:
             hits.append(Hit(row[0], row[1], row[2], row[3], float(scores[int(i)]), "semantic"))
         return hits
 
-    async def search(self, query: str, embedder: Embedder | None = None, limit: int = 8) -> list[Hit]:
+    async def search(self, query: str, embedder: Embedder | None = None, limit: int = 8,
+                     query_vec: list[float] | None = None) -> list[Hit]:
         """Hybrid retrieval: reciprocal-rank fusion of BM25 and cosine similarity."""
         kw = self.keyword(query, limit * 3)
         sem: list[Hit] = []
-        if embedder is not None and self.counts()["embedded"]:
+        if (embedder is not None or query_vec is not None) and self.counts()["embedded"]:
             try:
-                sem = self.semantic((await embedder([query], True))[0], limit * 3)
+                vec = query_vec if query_vec is not None else (await embedder([query], True))[0]  # type: ignore[misc]
+                sem = self.semantic(vec, limit * 3)
                 if sem:  # keep only chunks close to the best match; the tail is noise
                     sem = [h for h in sem if h.score >= sem[0].score - 0.12]
             except Exception:  # noqa: BLE001 - keyword results are still valid
