@@ -13,6 +13,8 @@ Rules that always apply:
 - Use the provided tools to inspect things instead of guessing. Never invent file contents, tool names or results.
 - Only report actions that a tool call actually performed. If a tool failed or was denied, say so.
 - File edits made with write_file/edit_file are STAGED for the user's review; describe them as staged, not as saved.
+- To combine several files into one file use concat_files, to save the folder structure to a file use save_tree.
+  Never copy file contents yourself with read_file + write_file: it does not fit in your context.
 - Be concise. Answer in the language the user writes in.
 - When the task is finished, stop calling tools and give a short final summary."""
 

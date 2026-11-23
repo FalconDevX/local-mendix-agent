@@ -202,10 +202,16 @@ class Workspace:
         return 1 if self.pending.pop(self.rel(path), None) else 0
 
     # ---- diff ----------------------------------------------------------
-    def diff(self, rel: str | None = None) -> str:
+    def diff(self, rel: str | None = None, max_lines: int | None = None) -> str:
+        """Unified diff of the staged changes; `max_lines` shortens each file's diff for display."""
         parts: list[str] = []
         for ch in ([self.pending[rel]] if rel else self.pending.values()):
-            parts.append(change_diff(ch))
+            text = change_diff(ch)
+            lines = text.splitlines()
+            if max_lines and len(lines) > max_lines:
+                keep = max(10, max_lines // 2)
+                text = "\n".join(lines[:keep]) + f"\n... [{len(lines) - keep} more diff lines; /diff {ch.rel} shows everything]\n"
+            parts.append(text)
         return "\n".join(parts)
 
     # ---- transactional apply ------------------------------------------

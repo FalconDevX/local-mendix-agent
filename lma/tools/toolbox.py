@@ -200,6 +200,16 @@ class Toolbox:
           obj({"path": S, "content": S}, ["path", "content"]), "stage", self.write_file, "EDITING")
         a("edit_file", "Replace an exact text fragment in a file (staged). old_text must match the file exactly and be unique unless replace_all is true.",
           obj({"path": S, "old_text": S, "new_text": S, "replace_all": B}, ["path", "old_text", "new_text"]), "stage", self.edit_file, "EDITING")
+        a("concat_files", "Combine many project files into ONE text file (e.g. all *.py into code.txt), done by the tool itself: "
+          "you do NOT read the files first. patterns: glob(s) separated by commas, e.g. '**/*.py' or 'src/**/*.ts, *.md'. "
+          "Each file gets a header with its path; include_tree adds the folder structure at the top. The output is staged.",
+          obj({"patterns": S, "output": S, "path": S, "include_tree": B}, ["patterns", "output"]), "stage", self.concat_files, "EDITING")
+        a("save_tree", "Write the folder/file structure of the project (or of `path`) into a text file. Staged like write_file.",
+          obj({"output": S, "path": S, "depth": I}, ["output"]), "stage", self.save_tree, "EDITING")
+        a("mendix_export_model", "Export the Mendix app model of the open project (.mpr: domain model, microflows, pages, "
+          "enumerations...) into readable files in .mendix-model/ (MODEL.md, modules/<Module>.md, json/). Works offline, "
+          "without the Studio Pro MCP server. Afterwards read .mendix-model/MODEL.md or grep there.",
+          obj({}), "read", self.mendix_export_model, "READING PROJECT", timeout=1200)
         a("delete_file", "Stage deletion of a file.", obj({"path": S}, ["path"]), "stage", self.delete_file, "EDITING")
         a("rename_file", "Stage moving/renaming a file.", obj({"source": S, "destination": S}, ["source", "destination"]), "stage", self.rename_file, "EDITING")
         a("create_dir", "Create a directory inside the project.", obj({"path": S}, ["path"]), "write", self.create_dir, "EDITING")
@@ -373,6 +383,67 @@ class Toolbox:
 
     async def edit_file(self, args: dict[str, Any]) -> str:
         return self._staged(self._ws().stage_edit(args["path"], args["old_text"], args["new_text"], bool(args.get("replace_all"))))
+
+    CONCAT_LIMIT = 20_000_000
+
+    async def concat_files(self, args: dict[str, Any]) -> str:
+        ws = self._ws()
+        base = ws.resolve(args.get("path") or ".")
+        if not base.is_dir():
+            raise ToolFailure(f"{args.get('path')} is not a directory")
+        raw = args["patterns"]
+        items = raw if isinstance(raw, list) else re.split(r"[,;\n]", str(raw))
+        pats = [str(p).strip().replace("\\", "/") for p in items if str(p).strip()]
+        if not pats:
+            raise ToolFailure("patterns is empty; give e.g. '**/*.py'")
+        out_rel = ws.rel(args["output"])
+        picked, skipped, total = [], [], 0
+        for f in scan(base, self.s.settings.index.ignore_dirs):
+            rel_base = f.path.relative_to(base).as_posix()
+            if ws.rel(f.path) == out_rel:
+                continue
+            # '**/*.py' should also match top-level files, and a bare '*.py' should match at any depth
+            if not any(fnmatch.fnmatch(rel_base, p) or (p.startswith("**/") and fnmatch.fnmatch(rel_base, p[3:]))
+                       or ("/" not in p and fnmatch.fnmatch(f.path.name, p)) for p in pats):
+                continue
+            if not f.is_text and f.kind != "text":
+                skipped.append(f"{rel_base} (binary)")
+                continue
+            try:
+                text = f.path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                text = f.path.read_text(encoding="cp1250", errors="replace")
+            total += len(text)
+            if total > self.CONCAT_LIMIT:
+                raise ToolFailure(f"the result would exceed {self.CONCAT_LIMIT // 1_000_000} MB; use narrower patterns")
+            picked.append((rel_base, text))
+        if not picked:
+            raise ToolFailure(f"no text files match {pats} under {ws.rel(base) or '.'}" + (f" (skipped: {', '.join(skipped[:5])})" if skipped else ""))
+        parts = [f"# {len(picked)} files from {base.as_posix()} matching {', '.join(pats)}\n"]
+        if args.get("include_tree"):
+            parts.append("## Structure\n" + "\n".join(f"  {r}" for r, _ in picked) + "\n")
+        for rel_base, text in picked:
+            parts.append(f"{'=' * 20} {rel_base} {'=' * 20}\n{text.rstrip()}\n")
+        msg = self._staged(self._ws().stage_write(out_rel, "\n".join(parts)))
+        listing = ", ".join(r for r, _ in picked[:40]) + (f" ... (+{len(picked) - 40})" if len(picked) > 40 else "")
+        return f"{msg}\nCombined {len(picked)} files ({total} chars): {listing}" + (f"\nSkipped: {', '.join(skipped[:10])}" if skipped else "")
+
+    async def save_tree(self, args: dict[str, Any]) -> str:
+        ws = self._ws()
+        target = ws.resolve(args.get("path") or ".")
+        if not target.is_dir():
+            raise ToolFailure(f"{args.get('path')} is not a directory")
+        text = tree(target, self.s.settings.index.ignore_dirs, max_depth=int(args.get("depth") or 20), max_entries=20000)
+        return self._staged(ws.stage_write(args["output"], text + "\n")) + f"\n{text.count(chr(10)) + 1} lines"
+
+    async def mendix_export_model(self, args: dict[str, Any]) -> str:
+        from lma.project.mendix_model import export_model
+        ws = self._ws()
+        mp = self.s.mendix_project
+        if mp is None:
+            raise ToolFailure(f"no .mpr file in {ws.root}; this is not a Mendix project folder")
+        result = await asyncio.to_thread(export_model, ws.root, mp.mpr)
+        return result.summary()
 
     async def delete_file(self, args: dict[str, Any]) -> str:
         return self._staged(self._ws().stage_delete(args["path"]))

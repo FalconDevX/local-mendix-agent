@@ -129,6 +129,10 @@ class MendixProject:
     userlibs: int
 
     def summary(self) -> str:
+        exported = self.mpr.parent / ".mendix-model" / "MODEL.md"
+        model_note = (f"An exported, readable snapshot of the app model is in .mendix-model/ (start with .mendix-model/MODEL.md); "
+                      "refresh it with the mendix_export_model tool." if exported.exists() else
+                      "The mendix_export_model tool exports the app model (entities, microflows, pages) to readable files in .mendix-model/.")
         return "\n".join([
             f"Mendix project file: {self.mpr.name} [{self.storage}]",
             f"Modules with Java source ({len(self.java_modules)}): {', '.join(self.java_modules[:30]) or 'none'}",
@@ -137,7 +141,8 @@ class MendixProject:
             f"Widgets ({len(self.widgets)}): {', '.join(self.widgets[:25]) or 'none'}",
             f"userlib JARs: {self.userlibs}",
             "Note: domain models, microflows and pages are stored in binary model units (.mpr/.mxunit). They are "
-            "read and changed through the Studio Pro MCP server, never by editing these files.",
+            "changed through the Studio Pro MCP server, never by editing these files.",
+            model_note,
         ])
 
 

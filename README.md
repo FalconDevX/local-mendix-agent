@@ -135,6 +135,22 @@ Known limits: page generation depends on the Studio Pro version; Java actions an
 not reachable through the MCP server (community reports); `.mpr`/`.mxunit` model files are binary
 and are never edited directly by this app.
 
+### Offline model export (no MCP needed)
+
+`/mendix export` (or the agent's `mendix_export_model` tool) reads the `.mpr` of the open project and
+writes a read-only snapshot to `.mendix-model/` (it has its own `.gitignore`):
+
+- `MODEL.md` - modules with counts of entities, microflows, nanoflows, pages
+- `modules/<Module>.md` - entities with attributes and generalization, associations, enumerations,
+  microflow parameters/actions/calls, which entities and microflows each page uses
+- `json/<Module>/<Name>.<Type>.json` - the complete document
+
+Source: the official `mx dump-mpr` (mx.exe next to studiopro.exe, Studio Pro 10.4+; `LMA_MX` points
+at another mx.exe). Without it, or if it fails, a built-in reader decodes the BSON units of the
+`.mpr` (MPR v1) or `mprcontents/*.mxunit` (MPR v2); `/mendix export --builtin` forces that.
+Status: tested on synthetic `.mpr` files only; on a real app the field names may need adjusting.
+Changes still go through Studio Pro / Maia - the export is never written back.
+
 ## Modes and commands
 
 Modes: `/ask` (read-only Q&A), `/plan` (plan only), `/agent` (autonomous), `/code` (edits),
@@ -147,6 +163,7 @@ message in that mode without switching.
 | Multi-agent | `/team [task]`, `/agents [on\|off \| model <role> <id\|default> \| parallel <n>]` |
 | Project | `/project`, `/open`, `/add-dir`, `/dirs`, `/remove-dir`, `/index [--full]`, `/search`, `/read` |
 | Editing | `/write`, `/edit`, `/diff`, `/apply`, `/reject`, `/undo`, `/history` |
+| Bulk files | the agent combines files with `concat_files` (e.g. all `*.py` into one `.txt`) and saves the folder structure with `save_tree`, both done by the tool, not by the model copying text |
 | MCP | `/mcp list|add|connect|disconnect|tools|inspect|test|call`, `/mendix ...` |
 | Memory | `/memory [search|project|global|add|forget|clear-session]`, `/context` |
 | Images | `/attach <file>|paste`, `/vision [file|paste] [question]`, `@screenshot.png` in a message |

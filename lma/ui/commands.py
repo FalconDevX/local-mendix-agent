@@ -46,10 +46,11 @@ HELP: list[tuple[str, str]] = [
     ("/index [--full]", "index the project and the additional folders (incremental)"),
     ("/search <query>", "hybrid semantic + keyword search"), ("/read <file> [from-to]", "show a file"),
     ("/write <file> [:: text]", "stage a new file content"), ("/edit <file> <instruction>", "let the model edit one file (staged)"),
-    ("/diff", "show staged changes"), ("/apply", "write staged changes (snapshot first)"), ("/reject [file]", "discard staged changes"),
+    ("/diff [file]", "show staged changes"), ("/apply", "write staged changes (snapshot first)"), ("/reject [file]", "discard staged changes"),
     ("/undo [id]", "roll back the last applied change set"), ("/history [show|resume <id>]", "applied change sets and past sessions"),
     ("/mcp [list|add|connect|disconnect|tools|inspect|test|call|prompt|resource] [server]", "MCP servers"),
     ("/mendix [status|connect [port|url]|tools [name]|inspect|test|capabilities|call <tool> <json>]", "Studio Pro MCP (Maia)"),
+    ("/mendix export [--builtin]", "export the .mpr model to readable files in .mendix-model/ (offline, no MCP)"),
     ("/memory [search <q>|project|global|add <text>|forget <id>|clear-session]", "persistent memory"),
     ("/context", "context window usage"), ("/attach <image>|paste|preview|clear", "attach an image to the next message, preview what the model gets"),
     ("/config [key value | secret <name>]", "show or change settings"), ("/doctor", "full diagnostics"),
@@ -154,7 +155,7 @@ class Commands:
         if ws is None or not ws.pending:
             return
         self.ui.console.print(f"\n[accent]{len(ws.pending)} staged change(s)[/accent]")
-        self.ui.diff(ws.diff())
+        self.ui.diff(ws.diff(max_lines=160))
         if self.s.settings.agent.auto_apply_edits or self.assume_yes:
             await self.cmd_apply("")
         elif self.ask is not None:
@@ -602,7 +603,10 @@ class Commands:
         if not ws.pending:
             self.ui.info("no staged changes")
             return
-        self.ui.diff(ws.diff())
+        rel = arg.strip()
+        if rel and ws.rel(rel) not in ws.pending:
+            raise ValueError(f"{rel} has no staged change")
+        self.ui.diff(ws.diff(ws.rel(rel) if rel else None))
 
     async def cmd_apply(self, arg: str) -> None:
         ws = self._ws()
@@ -852,6 +856,14 @@ class Commands:
             d = await mx.connect()
             self._diagnosis(d)
             self.agent.toolbox.refresh_mcp()
+        elif sub == "export":
+            from lma.project.mendix_model import export_model
+            ws = self._ws()
+            if self.s.mendix_project is None:
+                raise ValueError(f"no .mpr file in {ws.root}; /open the folder of a Mendix app first")
+            self.ui.emit("activity", ("READING PROJECT", f"exporting the model of {self.s.mendix_project.mpr.name}"))
+            result = await asyncio.to_thread(export_model, ws.root, self.s.mendix_project.mpr, rest != "--builtin")
+            self.ui.ok(result.summary())
         elif sub == "status":
             if mx.last_diagnosis is None or not mx.connected:
                 await mx.connect()
