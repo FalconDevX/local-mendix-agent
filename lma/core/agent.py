@@ -226,7 +226,12 @@ class Agent:
                 s.context_tokens = ctx.message_tokens(messages)
             if not self.is_sub and step == 1:
                 # otherwise the spinner keeps saying "retrieving..." while the model loads and reads the prompt
-                s.emit("activity", ("THINKING", f"model is reading the prompt (~{ctx.message_tokens(messages)} tokens)"))
+                tokens = ctx.message_tokens(messages) + (ctx.estimate_tokens(json.dumps(tools)) if tools else 0)
+                mid = self.model or s.llm.model_id("chat")
+                if not s.llm.is_loaded("chat", self.model):
+                    s.emit("activity", ("THINKING", f"loading model {mid} into memory, then reading the prompt (~{tokens} tokens)"))
+                else:
+                    s.emit("activity", ("THINKING", f"model is reading the prompt (~{tokens} tokens incl. tool definitions)"))
             res = await self._generate(messages, tools, limit)
             if res.prompt_tokens and not self.is_sub:
                 s.context_tokens = res.prompt_tokens + res.completion_tokens
